@@ -6,4 +6,3 @@
 void mqttStatusBegin(WiFiClient& net);
 bool mqttStatusEnsureConnected();
 void mqttStatusLoop();
-bool mqttPublish(const char* topic, const char* payload, bool retain, int qos);
