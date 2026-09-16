@@ -1,7 +1,8 @@
 #pragma once
 
 // Copy this file to include/secrets.h (gitignored). Helder fills at flash time.
-// Existing Magneto Mosquitto. No new broker. Reuse sabretooth user until dedicated mystique.
+// Existing Magneto Mosquitto. No new broker.
+// Default MQTT user: sabretooth until Helder adds a dedicated mystique passwd.
 
 #define WIFI_SSID "YOUR_SSID"
 #define WIFI_PASSWORD "YOUR_PASSWORD"
