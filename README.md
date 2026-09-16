@@ -13,6 +13,18 @@ QE CyberHome ESP-01 + Countis E03. Do not call it Home Muscle.
 | --- | --- | --- | --- | --- | --- |
 | `qe/asteroid-m/mystique/status` | `online` \| `offline` | yes | 1 | `online` | `offline` |
 
+## Build / flash (Helder only)
+
+ESP-01: hold **GPIO0** low at reset to enter flash mode; release after upload.
+
+```bash
+cp include/secrets.example.h include/secrets.h
+# edit secrets.h
+pio run -e esp01_1m -t upload
+```
+
+Ready-when: birth `online` on connect; clean unplug / disconnect publishes LWT `offline` (retained).
+
 ## Out of scope this slice
 
 Energy registers, Modbus map, HA package, Sabretooth coils, Apocalypse, system-version promote, kubectl.

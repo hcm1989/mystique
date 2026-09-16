@@ -6,3 +6,4 @@ Mystique ESP-01 + Countis E03. Not Sabretooth / Magneto / Apocalypse. Do not cal
 - Cite `asteroid-m@4186dd2` status + LWT.
 - Prefix `qe/asteroid-m/mystique/` only. No energy/Modbus topics until Helder opens that slice.
 - Never write to the Countis meter without explicit Helder OK.
+- v0.5: status + LWT only. ESP8266 `esp01_1m`. Client id `mystique`.
