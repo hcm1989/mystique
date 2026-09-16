@@ -46,9 +46,3 @@ void mqttStatusLoop() {
   mqtt.loop();
 }
 
-bool mqttPublish(const char* topic, const char* payload, bool retain, int qos) {
-  if (!mqtt.connected()) {
-    return false;
-  }
-  return mqtt.publish(topic, payload, retain, qos);
-}
