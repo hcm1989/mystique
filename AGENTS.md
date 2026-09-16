@@ -3,10 +3,10 @@
 Mystique ESP-01 + Countis E03. Not Sabretooth / Magneto / Apocalypse. Do not call it Home Muscle.
 
 - E03 reviews. Helder flashes. No bot flash or OTA.
-- Cite `asteroid-m@4186dd2` status + LWT.
-- Prefix `qe/asteroid-m/mystique/` only. No energy/Modbus topics until Helder opens that slice.
+- Cite `asteroid-m@4186dd2` status + LWT; `@c205039` power_w (Countis FC3 **50536** Active P).
+- Prefix `qe/asteroid-m/mystique/` only. Never invent Modbus addresses.
 - Never write to the Countis meter without explicit Helder OK.
-- v0.5: status + LWT only. ESP8266 `esp01_1m`. Client id `mystique`.
+- Client id `mystique`. ESP8266 `esp01_1m`.
 
 ## Hardware lock (Helder 2026-09-16)
 
@@ -21,14 +21,19 @@ Power:
 Pins:
 - TX GPIO1 → MAX485 DI
 - RX GPIO3 → MAX485 RO
-- GPIO0 → MAX485 DE and RE tied (idle HIGH for boot; LOW at reset = flash mode)
+- GPIO0 → MAX485 DE and RE tied (HIGH through reset for normal boot; LOW at reset = flash mode; after MQTT up, drive for RTU: HIGH=TX LOW=RX)
 - GPIO2 → LED only
 
 Countis A/B on converter A/B. Meter GND per E03 manual.
 
-## v0.5 hello scope
+## Serial / Modbus (Helder screen)
 
-- Leaf: `qe/asteroid-m/mystique/status` online|offline QoS 1 retain birth online LWT offline (`4186dd2`)
-- Broker: Magneto `192.168.68.109:1883` user `sabretooth` until dedicated `mystique` user
-- **NO** Modbus, no energy registers, no RS485 traffic, no HA this slice
-- Same UART as USB flash — do not use the bus in v0.5
+- Addr=1, bAu=19200, Prty=n (8N1)
+- v0.6 reads **only** FC3 **50536** Sum Active Power P (S32, W/0.1) → `power_w`
+- Parked (not this slice): frequency=50526, current=50528, ACTIVE_ENERGY=19843, and 50538 (= Reactive Q)
+
+## v0.6 scope
+
+- Keep `qe/asteroid-m/mystique/status` online|offline (`4186dd2`)
+- Publish `qe/asteroid-m/mystique/power_w` number W ~10s (`c205039`)
+- No HA, no energy dashboard, no extra registers, no Countis writes
