@@ -25,3 +25,18 @@ Ready-when: birth `online` on connect; clean power-loss / disconnect publishes L
 ## Out of scope this slice
 
 Energy registers, Modbus map, HA package, Sabretooth coils, Apocalypse, system-version promote, kubectl, OTA.
+
+## v0.5 hello (this branch)
+
+- PlatformIO env `esp01_1m` (ESP8266 / ESP-01 1M).
+- Status + LWT only. Copy `include/secrets.example.h` → `include/secrets.h`.
+- Ready-when: birth `online` retained; clean unplug / disconnect publishes LWT `offline`.
+
+### Flash (Helder only)
+
+```bash
+cp include/secrets.example.h include/secrets.h   # fill WiFi + MQTT
+pio run -e esp01_1m -t upload
+```
+
+Bots do not flash.
