@@ -15,6 +15,8 @@ QE CyberHome ESP-01 + Countis E03. Do not call it Home Muscle.
 
 ## Build / flash (Helder only)
 
+ESP-01: hold **GPIO0** low at reset to enter flash mode; release after upload.
+
 ```bash
 cp include/secrets.example.h include/secrets.h
 # edit secrets.h
