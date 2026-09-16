@@ -1,7 +1,7 @@
 #pragma once
 
-#include <ESP8266WiFi.h>
 #include <MQTT.h>
+#include <ESP8266WiFi.h>
 
 void mqttStatusBegin(WiFiClient& net);
 bool mqttStatusEnsureConnected();
