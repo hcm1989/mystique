@@ -2,7 +2,7 @@
 
 // Frozen Mystique v0.5 status leaf. Cite hcm1989/asteroid-m@4186dd2.
 // Prefix only: qe/asteroid-m/mystique/. Do not extend home/muscle/.
-// Status + LWT only this slice. No energy/Modbus topics.
+// Do not add topics beyond this frozen leaf in this slice.
 
 static const char kStatusTopic[] = "qe/asteroid-m/mystique/status";
 static const char kPayloadOnline[] = "online";
