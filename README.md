@@ -25,6 +25,20 @@ pio run -e esp01_1m -t upload
 
 Ready-when: birth `online` on connect; clean unplug / disconnect publishes LWT `offline` (retained).
 
+
+## Hardware lock (Helder 2026-09-16)
+
+ESP-01 + MAX485 + Countis E03. 5 V in; 3.3 V (DD4012SA) to ESP-01 Vcc/EN only; 5 V to RS485 + regulator; GNDs common.
+
+| Signal | ESP-01 | MAX485 / note |
+| --- | --- | --- |
+| TX | GPIO1 | DI |
+| RX | GPIO3 | RO |
+| DE/RE | GPIO0 | tied; idle HIGH for boot; LOW at reset = flash |
+| LED | GPIO2 | LED only |
+
+Countis A/B on converter A/B. See `AGENTS.md`. **v0.5 does not drive RS485** (UART shared with USB flash).
+
 ## Out of scope this slice
 
 Energy registers, Modbus map, HA package, Sabretooth coils, Apocalypse, system-version promote, kubectl.
