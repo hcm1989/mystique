@@ -99,7 +99,7 @@ static bool readActivePowerW(float* outW) {
                       (static_cast<int32_t>(resp[4]) << 16) |
                       (static_cast<int32_t>(resp[5]) << 8) |
                       static_cast<int32_t>(resp[6]);
-  *outW = static_cast<float>(raw) / 10.0f;
+  *outW = static_cast<float>(raw) * 10.0f  // Helder LCD pair 3.7W vs 0.37kW: LSB=10 W (was /10);
   return true;
 }
 
