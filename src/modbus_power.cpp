@@ -154,13 +154,7 @@ void modbusPowerPoll() {
   delay(20);
 
   if (fc3ReadU32(50770, &u)) {
-    // First-try: publish as Wh (LCD calibrate may adjust scale later).
-    char payload[32];
-    snprintf(payload, sizeof(payload), "%lu", static_cast<unsigned long>(u));
-    if (mqttPublish(kEnergyTopic, payload, kTelemetryRetain, kTelemetryQos)) {
-      Serial.print(kEnergyTopic);
-      Serial.print(' ');
-      Serial.println(payload);
-    }
+    // First-try per E03: Ea+ raw * 0.001 → Wh (LCD calibrate).
+    pubFloat(kEnergyTopic, static_cast<float>(u) * 0.001f, 3);
   }
 }
