@@ -20,7 +20,7 @@ Mystique ESP-01 + Countis E03. Not Sabretooth / Magneto / Apocalypse. Do not cal
 - 50520 V1 → voltage_v (/100)
 - 50528 I1 → current_a (/1000)
 - 50526 F → frequency_hz (/100)
-- 50770 Ea+ → energy_wh (first-try Wh; LCD calibrate)
+- 50770 Ea+ → energy_wh (first-try raw*0.001 Wh; LCD calibrate)
 - No FC6/16. No HA this slice.
 
 ## Ready-when
