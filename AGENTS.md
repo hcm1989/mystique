@@ -29,7 +29,7 @@ Countis A/B on converter A/B. Meter GND per E03 manual.
 ## Serial / Modbus (Helder screen)
 
 - Addr=1, bAu=19200, Prty=n (8N1)
-- v0.6 reads **only** FC3 **50536** Sum Active Power P (S32, W/0.1) → `power_w`
+- v0.6 reads **only** FC3 **50536** Sum Active Power P (S32, LSB=10 W (LCD calibrate)) → `power_w`
 - Parked (not this slice): frequency=50526, current=50528, ACTIVE_ENERGY=19843, and 50538 (= Reactive Q)
 
 ## v0.6 scope
