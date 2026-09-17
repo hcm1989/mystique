@@ -18,15 +18,13 @@ static void connectWifi() {
 }
 
 void setup() {
-  // Leave GPIO0 as input-pullup through early boot so we stay out of flash mode.
   pinMode(0, INPUT_PULLUP);
 
   Serial.begin(115200);
   delay(200);
   Serial.println();
-  Serial.println("mystique v0.6 status+power_w");
-  Serial.println("cite asteroid-m@4186dd2 @c205039");
-  Serial.println("FC3 50536 Active P -> qe/asteroid-m/mystique/power_w");
+  Serial.println("mystique v0.7 status+power+V/I/F/energy");
+  Serial.println("cite asteroid-m@4186dd2 @c205039 @08b1675");
 
   connectWifi();
   mqttStatusBegin(net);

@@ -3,12 +3,9 @@
 #include "mqtt_contract.h"
 #include "mqtt_status.h"
 
-// Helder screen + freeze c205039
 static const uint8_t kSlaveAddr = 1;
 static const uint32_t kBaud = 19200;
-static const uint16_t kRegActivePower = 50536;  // Sum Active Power P (S32, W/0.1)
-static const uint16_t kRegCount = 2;
-static const uint8_t kDeRePin = 0;  // GPIO0 DE+RE tied
+static const uint8_t kDeRePin = 0;
 static const uint32_t kPollMs = 10000;
 static const uint32_t kRxTimeoutMs = 500;
 
@@ -40,23 +37,22 @@ static void armBus() {
     return;
   }
   pinMode(kDeRePin, OUTPUT);
-  setTx(false);  // receive idle
+  setTx(false);
   Serial.flush();
   Serial.end();
   Serial.begin(kBaud, SERIAL_8N1);
   delay(20);
   busArmed = true;
-  Serial.println("modbus bus armed DE/RE GPIO0 19200 8N1");
 }
 
-static bool readActivePowerW(float* outW) {
+static bool fc3ReadU32(uint16_t reg, uint32_t* out) {
   uint8_t req[8];
   req[0] = kSlaveAddr;
   req[1] = 0x03;
-  req[2] = static_cast<uint8_t>((kRegActivePower >> 8) & 0xFF);
-  req[3] = static_cast<uint8_t>(kRegActivePower & 0xFF);
+  req[2] = static_cast<uint8_t>((reg >> 8) & 0xFF);
+  req[3] = static_cast<uint8_t>(reg & 0xFF);
   req[4] = 0x00;
-  req[5] = static_cast<uint8_t>(kRegCount);
+  req[5] = 0x02;
   const uint16_t reqCrc = crc16Modbus(req, 6);
   req[6] = static_cast<uint8_t>(reqCrc & 0xFF);
   req[7] = static_cast<uint8_t>((reqCrc >> 8) & 0xFF);
@@ -64,7 +60,6 @@ static bool readActivePowerW(float* outW) {
   while (Serial.available()) {
     Serial.read();
   }
-
   setTx(true);
   Serial.write(req, sizeof(req));
   Serial.flush();
@@ -81,26 +76,40 @@ static bool readActivePowerW(float* outW) {
     }
   }
   if (got < sizeof(resp)) {
-    Serial.println("modbus timeout");
     return false;
   }
   if (resp[0] != kSlaveAddr || resp[1] != 0x03 || resp[2] != 4) {
-    Serial.println("modbus bad header");
     return false;
   }
   const uint16_t rxCrc = static_cast<uint16_t>(resp[7]) |
                          (static_cast<uint16_t>(resp[8]) << 8);
   if (rxCrc != crc16Modbus(resp, 7)) {
-    Serial.println("modbus crc fail");
     return false;
   }
-
-  const int32_t raw = (static_cast<int32_t>(resp[3]) << 24) |
-                      (static_cast<int32_t>(resp[4]) << 16) |
-                      (static_cast<int32_t>(resp[5]) << 8) |
-                      static_cast<int32_t>(resp[6]);
-  *outW = static_cast<float>(raw) * 10.0f;  // Helder LCD pair 3.7W vs 0.37kW: LSB=10 W (was /10)
+  *out = (static_cast<uint32_t>(resp[3]) << 24) |
+         (static_cast<uint32_t>(resp[4]) << 16) |
+         (static_cast<uint32_t>(resp[5]) << 8) |
+         static_cast<uint32_t>(resp[6]);
   return true;
+}
+
+static bool fc3ReadS32(uint16_t reg, int32_t* out) {
+  uint32_t u = 0;
+  if (!fc3ReadU32(reg, &u)) {
+    return false;
+  }
+  *out = static_cast<int32_t>(u);
+  return true;
+}
+
+static void pubFloat(const char* topic, float value, uint8_t decimals) {
+  char payload[32];
+  dtostrf(value, 0, decimals, payload);
+  if (mqttPublish(topic, payload, kTelemetryRetain, kTelemetryQos)) {
+    Serial.print(topic);
+    Serial.print(' ');
+    Serial.println(payload);
+  }
 }
 
 void modbusPowerBegin() {
@@ -122,15 +131,30 @@ void modbusPowerPoll() {
   }
   lastPollMs = now == 0 ? 1 : now;
 
-  float watts = 0;
-  if (!readActivePowerW(&watts)) {
-    return;
+  int32_t pRaw = 0;
+  if (fc3ReadS32(50536, &pRaw)) {
+    pubFloat(kPowerTopic, static_cast<float>(pRaw) * 10.0f, 1);
   }
+  delay(20);
 
-  char payload[32];
-  dtostrf(watts, 0, 1, payload);
-  if (mqttPublish(kPowerTopic, payload, kPowerRetain, kPowerQos)) {
-    Serial.print("power_w ");
-    Serial.println(payload);
+  uint32_t u = 0;
+  if (fc3ReadU32(50520, &u)) {
+    pubFloat(kVoltageTopic, static_cast<float>(u) / 100.0f, 2);
+  }
+  delay(20);
+
+  if (fc3ReadU32(50528, &u)) {
+    pubFloat(kCurrentTopic, static_cast<float>(u) / 1000.0f, 3);
+  }
+  delay(20);
+
+  if (fc3ReadU32(50526, &u)) {
+    pubFloat(kFrequencyTopic, static_cast<float>(u) / 100.0f, 2);
+  }
+  delay(20);
+
+  if (fc3ReadU32(50770, &u)) {
+    // First-try per E03: Ea+ raw * 0.001 → Wh (LCD calibrate).
+    pubFloat(kEnergyTopic, static_cast<float>(u) * 0.001f, 3);
   }
 }
