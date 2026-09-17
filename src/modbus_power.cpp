@@ -190,8 +190,9 @@ void modbusPowerPoll() {
   delay(kInterReqMs);
 
   if (fc3ReadU32(50770, &u)) {
-    // CMT: Ea+ Wh/0.001 → Wh
-    pubFloat(kEnergyTopic, static_cast<float>(u) * 0.001f, 3);
+    // CMT: Ea+ "Wh / 0.001" → eng = raw / 0.001 = raw * 1000 → Wh
+    // LCD pair 2026-09-17: MQTT was 6.120 with *0.001; LCD 6120.8 kWh → need *1000
+    pubFloat(kEnergyTopic, static_cast<float>(u) * 1000.0f, 0);
   } else {
     Serial.println("skip energy_wh");
   }
