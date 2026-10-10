@@ -13,6 +13,11 @@ static const uint16_t kInterReqMs = 80;
 static bool busArmed = false;
 static uint32_t lastPollMs = 0;
 
+// Energy gate state (RAM only, reset on boot).
+static bool energyPublished = false;
+static uint64_t lastEnergyWh = 0;
+static bool fineVerified = false;
+
 static uint16_t crc16Modbus(const uint8_t* data, size_t len) {
   uint16_t crc = 0xFFFF;
   for (size_t i = 0; i < len; i++) {
@@ -46,18 +51,20 @@ static void armBus() {
   busArmed = true;
 }
 
-// Returns true on U32 ok. On fail, logs reg + reason (timeout/exc/hdr/crc).
-static bool fc3ReadU32(uint16_t reg, uint32_t* out) {
+// FC3 read of `count` (1..3) holding registers into words[]. Read-only: FC3 only.
+// Returns true on ok. On fail, logs reg + reason (timeout/exc/hdr/crc).
+static bool fc3ReadWords(uint16_t reg, uint8_t count, uint16_t* words) {
   uint8_t req[8];
   req[0] = kSlaveAddr;
   req[1] = 0x03;
   req[2] = static_cast<uint8_t>((reg >> 8) & 0xFF);
   req[3] = static_cast<uint8_t>(reg & 0xFF);
   req[4] = 0x00;
-  req[5] = 0x02;
+  req[5] = count;
   const uint16_t reqCrc = crc16Modbus(req, 6);
   req[6] = static_cast<uint8_t>(reqCrc & 0xFF);
   req[7] = static_cast<uint8_t>((reqCrc >> 8) & 0xFF);
+  const size_t respLen = 5 + 2 * static_cast<size_t>(count);
 
   for (uint8_t attempt = 0; attempt < 2; attempt++) {
     while (Serial.available()) {
@@ -68,10 +75,10 @@ static bool fc3ReadU32(uint16_t reg, uint32_t* out) {
     Serial.flush();
     setTx(false);
 
-    uint8_t resp[9];
+    uint8_t resp[11];
     size_t got = 0;
     const uint32_t start = millis();
-    while (got < sizeof(resp) && millis() - start < kRxTimeoutMs) {
+    while (got < respLen && millis() - start < kRxTimeoutMs) {
       if (Serial.available()) {
         resp[got++] = static_cast<uint8_t>(Serial.read());
         // Exception frames are 5 bytes: addr, fn|0x80, code, crc_lo, crc_hi
@@ -98,33 +105,42 @@ static bool fc3ReadU32(uint16_t reg, uint32_t* out) {
       delay(kInterReqMs);
       continue;
     }
-    if (got < sizeof(resp)) {
+    if (got < respLen) {
       Serial.print("modbus timeout reg=");
       Serial.println(reg);
       delay(kInterReqMs);
       continue;
     }
-    if (resp[0] != kSlaveAddr || resp[1] != 0x03 || resp[2] != 4) {
+    if (resp[0] != kSlaveAddr || resp[1] != 0x03 || resp[2] != 2 * count) {
       Serial.print("modbus hdr reg=");
       Serial.println(reg);
       delay(kInterReqMs);
       continue;
     }
-    const uint16_t rxCrc = static_cast<uint16_t>(resp[7]) |
-                           (static_cast<uint16_t>(resp[8]) << 8);
-    if (rxCrc != crc16Modbus(resp, 7)) {
+    const uint16_t rxCrc = static_cast<uint16_t>(resp[respLen - 2]) |
+                           (static_cast<uint16_t>(resp[respLen - 1]) << 8);
+    if (rxCrc != crc16Modbus(resp, respLen - 2)) {
       Serial.print("modbus crc reg=");
       Serial.println(reg);
       delay(kInterReqMs);
       continue;
     }
-    *out = (static_cast<uint32_t>(resp[3]) << 24) |
-           (static_cast<uint32_t>(resp[4]) << 16) |
-           (static_cast<uint32_t>(resp[5]) << 8) |
-           static_cast<uint32_t>(resp[6]);
+    for (uint8_t i = 0; i < count; i++) {
+      words[i] = static_cast<uint16_t>((resp[3 + 2 * i] << 8) | resp[4 + 2 * i]);
+    }
     return true;
   }
   return false;
+}
+
+// U32 high-word-first.
+static bool fc3ReadU32(uint16_t reg, uint32_t* out) {
+  uint16_t w[2];
+  if (!fc3ReadWords(reg, 2, w)) {
+    return false;
+  }
+  *out = (static_cast<uint32_t>(w[0]) << 16) | w[1];
+  return true;
 }
 
 static bool fc3ReadS32(uint16_t reg, int32_t* out) {
@@ -144,6 +160,70 @@ static void pubFloat(const char* topic, float value, uint8_t decimals) {
     Serial.print(' ');
     Serial.println(payload);
   }
+}
+
+// Integer Wh text (no float: float32 loses Wh precision above ~16.7 MWh).
+static void pubEnergyWh(uint64_t wh) {
+  if (energyPublished && wh < lastEnergyWh) {
+    Serial.println("skip energy_wh decrease");
+    return;
+  }
+  char payload[24];
+  snprintf(payload, sizeof(payload), "%llu", static_cast<unsigned long long>(wh));
+  if (mqttPublish(kEnergyTopic, payload, kTelemetryRetain, kTelemetryQos)) {
+    energyPublished = true;
+    lastEnergyWh = wh;
+    Serial.print(kEnergyTopic);
+    Serial.print(' ');
+    Serial.println(payload);
+  }
+}
+
+// Coarse fallback: 50770 Ea+ U32 whole kWh ("Wh / 0.001" -> raw * 1000 Wh).
+// LCD pair 2026-09-17: LCD 6120.8 kWh -> *1000.
+static bool readEnergyCoarseWh(uint64_t* wh) {
+  uint32_t u = 0;
+  if (!fc3ReadU32(50770, &u)) {
+    return false;
+  }
+  *wh = static_cast<uint64_t>(u) * 1000ULL;
+  return true;
+}
+
+// Finer energy: ONE atomic FC3 at 25987 x3 (CMT 2022-11):
+//   25987 Ea+  U32 "Wh / 0.001" (whole kWh, same as 50770)
+//   25989 rEa+ U16 "Wh / 10"    (residual, raw / 10 Wh)
+// Bench 2026-10-10: 0000 1890 0904 -> Ea+ 6288, rEa+ 2308 -> 6288230 Wh (LCD 6288.2).
+static void pollEnergy() {
+  uint16_t w[3];
+  if (!fc3ReadWords(25987, 3, w)) {
+    uint64_t coarse = 0;
+    if (readEnergyCoarseWh(&coarse)) {
+      pubEnergyWh(coarse);
+    } else {
+      Serial.println("skip energy_wh");
+    }
+    return;
+  }
+  const uint32_t ea = (static_cast<uint32_t>(w[0]) << 16) | w[1];
+  const uint64_t fine = static_cast<uint64_t>(ea) * 1000ULL + w[2] / 10;
+
+  if (!fineVerified) {
+    // First finer sample after boot: cross-check against 50770.
+    delay(kInterReqMs);
+    uint64_t coarse = 0;
+    if (!readEnergyCoarseWh(&coarse)) {
+      Serial.println("skip energy_wh (verify)");
+      return;
+    }
+    if (fine < coarse || fine - coarse > 999) {
+      Serial.println("energy_wh fine mismatch, using 50770");
+      pubEnergyWh(coarse);
+      return;
+    }
+    fineVerified = true;
+  }
+  pubEnergyWh(fine);
 }
 
 void modbusPowerBegin() {
@@ -189,11 +269,5 @@ void modbusPowerPoll() {
   }
   delay(kInterReqMs);
 
-  if (fc3ReadU32(50770, &u)) {
-    // CMT: Ea+ "Wh / 0.001" → eng = raw / 0.001 = raw * 1000 → Wh
-    // LCD pair 2026-09-17: MQTT was 6.120 with *0.001; LCD 6120.8 kWh → need *1000
-    pubFloat(kEnergyTopic, static_cast<float>(u) * 1000.0f, 0);
-  } else {
-    Serial.println("skip energy_wh");
-  }
+  pollEnergy();
 }
