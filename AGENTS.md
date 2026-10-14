@@ -15,7 +15,7 @@ Mystique ESP-01 + Countis E03. Not Sabretooth / Magneto / Apocalypse. Do not cal
 
 ## Serial / Modbus
 
-- Addr=1, 19200, 8N1. FC3 only. Poll ~10s.
+- Addr=1, 19200, 8N1. FC3 only. Poll: power_w (50536) ~2 s; V/I/F/energy ~10 s (v0.89, lib/poll_sched).
 - 50536 P → power_w (raw*10 W, proven)
 - 50520 V1 → voltage_v (/100)
 - 50528 I1 → current_a (/1000)
