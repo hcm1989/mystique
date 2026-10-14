@@ -166,6 +166,82 @@ static void test_window_reconnect_without_tick() {
   TEST_ASSERT_TRUE(w.decided());
 }
 
+static void test_parse_embedded_nul_rejected() {
+  uint64_t v = 7;
+  const char buf[] = {'1', '2', '\0', 'a', 'b', 'c'};
+  TEST_ASSERT_FALSE(parseRetainedWh(buf, 6, &v));
+  const char nul2[] = {'1', '2', '\0', '3'};
+  TEST_ASSERT_FALSE(parseRetainedWh(nul2, 4, &v));
+  TEST_ASSERT_EQUAL_UINT64(7ULL, v);
+  SeedWindow w;
+  w.onConnect(0);
+  w.onMessage(buf, 6);
+  TEST_ASSERT_TRUE(w.decided());
+  TEST_ASSERT_FALSE(w.hasSeed());
+}
+
+static void test_parse_length_exact_digits() {
+  uint64_t v = 0;
+  // Length-bounded: bytes past length are not read (no NUL terminator needed).
+  const char buf[] = {'6', '2', '8', '8', '2', '3', '0', 'X', 'Y'};
+  TEST_ASSERT_TRUE(parseRetainedWh(buf, 7, &v));
+  TEST_ASSERT_EQUAL_UINT64(6288230ULL, v);
+  const char twelve[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '1', '2'};
+  TEST_ASSERT_TRUE(parseRetainedWh(twelve, 12, &v));
+  TEST_ASSERT_EQUAL_UINT64(123456789012ULL, v);
+}
+
+static void test_two_undecided_windows_give_up_by_drop() {
+  SeedWindow w;
+  TEST_ASSERT_TRUE(w.onConnect(0));
+  w.tick(100, false);  // lib close() (oversized retain) before decision
+  TEST_ASSERT_FALSE(w.decided());
+  TEST_ASSERT_EQUAL_UINT8(1, w.undecidedWindows());
+  TEST_ASSERT_TRUE(w.onConnect(3000));
+  w.tick(3100, false);
+  TEST_ASSERT_TRUE(w.decided());
+  TEST_ASSERT_FALSE(w.hasSeed());
+  TEST_ASSERT_FALSE(w.takeUnsubscribe());  // session already gone
+  TEST_ASSERT_FALSE(w.onConnect(6000));    // no third subscribe
+  w.onMessage("6288230", 7);
+  TEST_ASSERT_FALSE(w.hasSeed());
+}
+
+static void test_two_undecided_windows_give_up_by_reconnect() {
+  // Drops not observed by tick (WiFi down skips loop): counted at reconnect.
+  SeedWindow w;
+  TEST_ASSERT_TRUE(w.onConnect(0));
+  TEST_ASSERT_TRUE(w.onConnect(3000));
+  TEST_ASSERT_FALSE(w.onConnect(6000));  // 2nd undecided -> give up
+  TEST_ASSERT_TRUE(w.decided());
+  TEST_ASSERT_FALSE(w.hasSeed());
+  TEST_ASSERT_FALSE(w.onConnect(9000));
+}
+
+static void test_one_undecided_then_decided() {
+  SeedWindow w;
+  TEST_ASSERT_TRUE(w.onConnect(0));
+  w.tick(100, false);
+  TEST_ASSERT_TRUE(w.onConnect(3000));
+  w.onMessage("6288230", 7);
+  TEST_ASSERT_TRUE(w.decided());
+  TEST_ASSERT_TRUE(w.hasSeed());
+  TEST_ASSERT_EQUAL_UINT64(6288230ULL, w.seedWh());
+  TEST_ASSERT_TRUE(w.takeUnsubscribe());
+  TEST_ASSERT_FALSE(w.onConnect(9000));
+}
+
+static void test_one_undecided_then_timeout() {
+  SeedWindow w;
+  w.onConnect(0);
+  w.tick(100, false);
+  w.onConnect(3000);
+  w.tick(8000, true);
+  TEST_ASSERT_TRUE(w.decided());
+  TEST_ASSERT_FALSE(w.hasSeed());
+  TEST_ASSERT_TRUE(w.takeUnsubscribe());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_parse_valid);
@@ -186,5 +262,11 @@ int main(int, char**) {
   RUN_TEST(test_window_timeout_millis_wrap);
   RUN_TEST(test_window_reconnect_during_window);
   RUN_TEST(test_window_reconnect_without_tick);
+  RUN_TEST(test_parse_embedded_nul_rejected);
+  RUN_TEST(test_parse_length_exact_digits);
+  RUN_TEST(test_two_undecided_windows_give_up_by_drop);
+  RUN_TEST(test_two_undecided_windows_give_up_by_reconnect);
+  RUN_TEST(test_one_undecided_then_decided);
+  RUN_TEST(test_one_undecided_then_timeout);
   return UNITY_END();
 }

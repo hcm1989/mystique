@@ -11,12 +11,15 @@ static WiFiClient* net_ = nullptr;
 // v0.84 reboot guard: once-per-boot subscribe to our own retained energy_wh.
 static energy_seed::SeedWindow seedWin;
 
-static void onMqttMessage(String& topic, String& payload) {
-  if (topic != kEnergyTopic) {
+// Advanced callback: real byte length, so an embedded NUL is seen (and
+// rejected by the parser) instead of truncating the payload.
+static void onMqttMessage(MQTTClient* client, char topic[], char bytes[], int length) {
+  (void)client;
+  if (strcmp(topic, kEnergyTopic) != 0 || length < 0) {
     return;
   }
   // Never publish in response; only record the seed decision.
-  seedWin.onMessage(payload.c_str(), payload.length());
+  seedWin.onMessage(bytes, static_cast<size_t>(length));
 }
 
 static void publishBirth() {
@@ -37,7 +40,12 @@ static bool connectMqtt() {
     return false;
   }
   publishBirth();
-  if (seedWin.onConnect(millis())) {
+  const bool wasDecided = seedWin.decided();
+  if (!seedWin.onConnect(millis())) {
+    if (!wasDecided) {
+      Serial.println("energy seed: gave up after undecided windows, none");
+    }
+  } else {
     if (mqtt.subscribe(kEnergyTopic, kTelemetryQos)) {
       Serial.println("energy seed: subscribed");
     } else {
@@ -50,7 +58,7 @@ static bool connectMqtt() {
 void mqttStatusBegin(WiFiClient& net) {
   net_ = &net;
   mqtt.begin(MQTT_HOST, MQTT_PORT, net);
-  mqtt.onMessage(onMqttMessage);
+  mqtt.onMessageAdvanced(onMqttMessage);
 }
 
 bool mqttStatusEnsureConnected() {

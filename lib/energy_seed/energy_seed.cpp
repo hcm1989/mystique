@@ -29,6 +29,9 @@ bool SeedWindow::onConnect(uint32_t nowMs) {
   if (state_ == kDecided) {
     return false;  // never resubscribe this boot
   }
+  if (state_ == kWaiting && endUndecided()) {
+    return false;
+  }
   state_ = kWaiting;
   startMs_ = nowMs;
   return true;
@@ -48,12 +51,24 @@ void SeedWindow::tick(uint32_t nowMs, bool connected) {
     return;
   }
   if (!connected) {
-    state_ = kIdle;  // retry window on next connect
+    if (!endUndecided()) {
+      state_ = kIdle;  // retry window on next connect
+    }
     return;
   }
   if (static_cast<uint32_t>(nowMs - startMs_) >= kSeedWindowMs) {
     decide(false, 0);
   }
+}
+
+bool SeedWindow::endUndecided() {
+  undecided_++;
+  if (undecided_ < kMaxUndecidedWindows) {
+    return false;
+  }
+  decide(false, 0);
+  needUnsub_ = false;  // not connected: subscription died with the session
+  return true;
 }
 
 bool SeedWindow::takeUnsubscribe() {
