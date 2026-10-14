@@ -3,6 +3,8 @@
 #include "mqtt_contract.h"
 #include "mqtt_status.h"
 
+#include <energy_seed.h>
+
 static const uint8_t kSlaveAddr = 1;
 static const uint32_t kBaud = 19200;
 static const uint8_t kDeRePin = 0;
@@ -13,10 +15,11 @@ static const uint16_t kInterReqMs = 80;
 static bool busArmed = false;
 static uint32_t lastPollMs = 0;
 
-// Energy gate state (RAM only, reset on boot).
-static bool energyPublished = false;
-static uint64_t lastEnergyWh = 0;
+// Energy gate state (RAM only, reset on boot). v0.84: the floor is seeded
+// from the retained energy_wh (see energy_seed.h); never publish below it.
+static energy_seed::EnergyFloor energyFloor;
 static bool fineVerified = false;
+static bool energyDeferred = false;
 
 static uint16_t crc16Modbus(const uint8_t* data, size_t len) {
   uint16_t crc = 0xFFFF;
@@ -163,16 +166,24 @@ static void pubFloat(const char* topic, float value, uint8_t decimals) {
 }
 
 // Integer Wh text (no float: float32 loses Wh precision above ~16.7 MWh).
-static void pubEnergyWh(uint64_t wh) {
-  if (energyPublished && wh < lastEnergyWh) {
-    Serial.println("skip energy_wh decrease");
+// haveC=false: no live candidate this cycle -> publish nothing (as be1afbe).
+static void pubEnergyWh(bool haveC, uint64_t c) {
+  bool hasR = false;
+  uint64_t r = 0;
+  if (!mqttEnergySeedDecided(&hasR, &r)) {
+    return;  // seed window still open: no energy publish
+  }
+  uint64_t wh = 0;
+  if (!energyFloor.next(haveC, c, hasR, r, &wh)) {
+    Serial.println("skip energy_wh");
     return;
+  }
+  if (haveC && wh != c) {
+    Serial.println("energy_wh below floor, republish floor");
   }
   char payload[24];
   snprintf(payload, sizeof(payload), "%llu", static_cast<unsigned long long>(wh));
   if (mqttPublish(kEnergyTopic, payload, kTelemetryRetain, kTelemetryQos)) {
-    energyPublished = true;
-    lastEnergyWh = wh;
     Serial.print(kEnergyTopic);
     Serial.print(' ');
     Serial.println(payload);
@@ -195,13 +206,19 @@ static bool readEnergyCoarseWh(uint64_t* wh) {
 //   25989 rEa+ U16 "Wh / 10"    (residual, raw / 10 Wh)
 // Bench 2026-10-10: 0000 1890 0904 -> Ea+ 6288, rEa+ 2308 -> 6288230 Wh (LCD 6288.2).
 static void pollEnergy() {
+  bool hasR = false;
+  uint64_t r = 0;
+  if (!mqttEnergySeedDecided(&hasR, &r)) {
+    energyDeferred = true;  // read + publish as soon as the window closes
+    return;
+  }
   uint16_t w[3];
   if (!fc3ReadWords(25987, 3, w)) {
     uint64_t coarse = 0;
     if (readEnergyCoarseWh(&coarse)) {
-      pubEnergyWh(coarse);
+      pubEnergyWh(true, coarse);
     } else {
-      Serial.println("skip energy_wh");
+      pubEnergyWh(false, 0);
     }
     return;
   }
@@ -213,17 +230,18 @@ static void pollEnergy() {
     delay(kInterReqMs);
     uint64_t coarse = 0;
     if (!readEnergyCoarseWh(&coarse)) {
-      Serial.println("skip energy_wh (verify)");
+      Serial.println("energy_wh verify read failed");
+      pubEnergyWh(false, 0);
       return;
     }
     if (fine < coarse || fine - coarse > 999) {
       Serial.println("energy_wh fine mismatch, using 50770");
-      pubEnergyWh(coarse);
+      pubEnergyWh(true, coarse);
       return;
     }
     fineVerified = true;
   }
-  pubEnergyWh(fine);
+  pubEnergyWh(true, fine);
 }
 
 void modbusPowerBegin() {
@@ -241,8 +259,15 @@ void modbusPowerPoll() {
 
   const uint32_t now = millis();
   if (lastPollMs != 0 && now - lastPollMs < kPollMs) {
+    bool hasR = false;
+    uint64_t r = 0;
+    if (energyDeferred && mqttEnergySeedDecided(&hasR, &r)) {
+      energyDeferred = false;
+      pollEnergy();
+    }
     return;
   }
+  energyDeferred = false;
   lastPollMs = now == 0 ? 1 : now;
 
   int32_t pRaw = 0;
