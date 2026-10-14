@@ -23,7 +23,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println();
-  Serial.println("mystique v0.7 status+power+V/I/F/energy");
+  Serial.println("mystique v0.84 status+power+V/I/F/energy reboot-guard");
   Serial.println("cite asteroid-m@4186dd2 @c205039 @08b1675");
 
   connectWifi();
