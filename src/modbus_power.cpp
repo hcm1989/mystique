@@ -4,16 +4,17 @@
 #include "mqtt_status.h"
 
 #include <energy_seed.h>
+#include <poll_sched.h>
 
 static const uint8_t kSlaveAddr = 1;
 static const uint32_t kBaud = 19200;
 static const uint8_t kDeRePin = 0;
-static const uint32_t kPollMs = 10000;
 static const uint32_t kRxTimeoutMs = 800;
 static const uint16_t kInterReqMs = 80;
 
 static bool busArmed = false;
-static uint32_t lastPollMs = 0;
+// v0.89: power-only 50536 every 2 s; full cycle every 10 s (poll_sched.h).
+static poll_sched::Scheduler sched;
 
 // Energy gate state (RAM only, reset on boot). v0.84: the floor is seeded
 // from the retained energy_wh (see energy_seed.h); never publish below it.
@@ -246,7 +247,14 @@ static void pollEnergy() {
 
 void modbusPowerBegin() {
   busArmed = false;
-  lastPollMs = 0;
+  sched.reset();
+}
+
+static void readPublishPower() {
+  int32_t pRaw = 0;
+  if (fc3ReadS32(50536, &pRaw)) {
+    pubFloat(kPowerTopic, static_cast<float>(pRaw) * 10.0f, 1);
+  }
 }
 
 void modbusPowerPoll() {
@@ -257,23 +265,26 @@ void modbusPowerPoll() {
     armBus();
   }
 
-  const uint32_t now = millis();
-  if (lastPollMs != 0 && now - lastPollMs < kPollMs) {
-    bool hasR = false;
-    uint64_t r = 0;
-    if (energyDeferred && mqttEnergySeedDecided(&hasR, &r)) {
+  bool hasR = false;
+  uint64_t r = 0;
+  const bool deferredReady = energyDeferred && mqttEnergySeedDecided(&hasR, &r);
+  switch (sched.next(millis(), deferredReady)) {
+    case poll_sched::kNone:
+      return;
+    case poll_sched::kDeferredEnergy:
       energyDeferred = false;
       pollEnergy();
-    }
-    return;
+      return;
+    case poll_sched::kPower:
+      readPublishPower();
+      delay(kInterReqMs);
+      return;
+    case poll_sched::kFull:
+      break;
   }
   energyDeferred = false;
-  lastPollMs = now == 0 ? 1 : now;
 
-  int32_t pRaw = 0;
-  if (fc3ReadS32(50536, &pRaw)) {
-    pubFloat(kPowerTopic, static_cast<float>(pRaw) * 10.0f, 1);
-  }
+  readPublishPower();
   delay(kInterReqMs);
 
   uint32_t u = 0;
