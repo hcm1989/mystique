@@ -3,6 +3,12 @@
 #include "mqtt_contract.h"
 #include "secrets.h"
 
+// v1.23: dedicated broker user (paper v1.23 §7: user "mystique"). No
+// anonymous fallback; credentials only from gitignored include/secrets.h.
+#if !defined(MQTT_USER) || !defined(MQTT_PASSWORD)
+#error "include/secrets.h must define MQTT_USER and MQTT_PASSWORD (v1.23: dedicated mystique user; see include/secrets.example.h)"
+#endif
+
 #include <energy_seed.h>
 
 static MQTTClient mqtt(256);
@@ -30,12 +36,16 @@ static bool connectMqtt() {
   mqtt.setKeepAlive(kMqttKeepAliveSec);
   mqtt.setWill(kStatusTopic, kPayloadOffline, kStatusRetain, kStatusQos);
 
-  bool ok;
-  if (MQTT_USER[0] == '\0') {
-    ok = mqtt.connect(kMqttClientId);
-  } else {
-    ok = mqtt.connect(kMqttClientId, MQTT_USER, MQTT_PASSWORD);
+  static_assert(sizeof(MQTT_USER) > 1, "MQTT_USER must not be empty (v1.23: no anonymous)");
+  static_assert(sizeof(MQTT_PASSWORD) > 1, "MQTT_PASSWORD must not be empty (v1.23)");
+  // Log the username only (once per boot); never the password.
+  static bool userLogged = false;
+  if (!userLogged) {
+    userLogged = true;
+    Serial.print("mqtt user: ");
+    Serial.println(MQTT_USER);
   }
+  const bool ok = mqtt.connect(kMqttClientId, MQTT_USER, MQTT_PASSWORD);
   if (!ok) {
     return false;
   }
