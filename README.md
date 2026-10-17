@@ -15,6 +15,6 @@ Cite: `asteroid-m@4186dd2` (status), `@c205039` (power_w), `@08b1675` (voltage_v
 | `.../frequency_hz` | FC3 50526 | /100 → Hz |
 | `.../energy_wh` | FC3 50770 | Wh first-try |
 
-Broker: Magneto `192.168.68.109:1883` user `sabretooth`. Helder flashes `esp01_1m` (GPIO0 HIGH run / LOW flash).
+Broker: Magneto `192.168.68.109:1883` own user `mystique` (v1.23; `MQTT_USER`/`MQTT_PASSWORD` in gitignored `include/secrets.h`, required). Helder flashes `esp01_1m` (GPIO0 HIGH run / LOW flash).
 
 Ready-when: all leaves vs Countis LCD; scale nits allowed.
