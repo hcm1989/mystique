@@ -1,5 +1,6 @@
 #include "modbus_power.h"
 
+#include "leaf_contract.h"
 #include "mqtt_contract.h"
 #include "mqtt_status.h"
 
@@ -13,7 +14,6 @@ static const uint32_t kRxTimeoutMs = 800;
 static const uint16_t kInterReqMs = 80;
 
 static bool busArmed = false;
-// v0.89: power-only 50536 every 2 s; full cycle every 10 s (poll_sched.h).
 static poll_sched::Scheduler sched;
 
 // Energy gate state (RAM only, reset on boot). v0.84: the floor is seeded
@@ -191,21 +191,15 @@ static void pubEnergyWh(bool haveC, uint64_t c) {
   }
 }
 
-// Coarse fallback: 50770 Ea+ U32 whole kWh ("Wh / 0.001" -> raw * 1000 Wh).
-// LCD pair 2026-09-17: LCD 6120.8 kWh -> *1000.
 static bool readEnergyCoarseWh(uint64_t* wh) {
   uint32_t u = 0;
-  if (!fc3ReadU32(50770, &u)) {
+  if (!fc3ReadU32(leaf_contract::kEnergyCoarseReg, &u)) {
     return false;
   }
-  *wh = static_cast<uint64_t>(u) * 1000ULL;
+  *wh = leaf_contract::energyWhCoarse(u);
   return true;
 }
 
-// Finer energy: ONE atomic FC3 at 25987 x3 (CMT 2022-11):
-//   25987 Ea+  U32 "Wh / 0.001" (whole kWh, same as 50770)
-//   25989 rEa+ U16 "Wh / 10"    (residual, raw / 10 Wh)
-// Bench 2026-10-10: 0000 1890 0904 -> Ea+ 6288, rEa+ 2308 -> 6288230 Wh (LCD 6288.2).
 static void pollEnergy() {
   bool hasR = false;
   uint64_t r = 0;
@@ -213,8 +207,8 @@ static void pollEnergy() {
     energyDeferred = true;  // read + publish as soon as the window closes
     return;
   }
-  uint16_t w[3];
-  if (!fc3ReadWords(25987, 3, w)) {
+  uint16_t w[leaf_contract::kEnergyEaWords];
+  if (!fc3ReadWords(leaf_contract::kEnergyEaReg, leaf_contract::kEnergyEaWords, w)) {
     uint64_t coarse = 0;
     if (readEnergyCoarseWh(&coarse)) {
       pubEnergyWh(true, coarse);
@@ -224,10 +218,10 @@ static void pollEnergy() {
     return;
   }
   const uint32_t ea = (static_cast<uint32_t>(w[0]) << 16) | w[1];
-  const uint64_t fine = static_cast<uint64_t>(ea) * 1000ULL + w[2] / 10;
+  const uint64_t fine = leaf_contract::energyWhFine(
+      ea, w[leaf_contract::kEnergyEaWords - 1]);
 
   if (!fineVerified) {
-    // First finer sample after boot: cross-check against 50770.
     delay(kInterReqMs);
     uint64_t coarse = 0;
     if (!readEnergyCoarseWh(&coarse)) {
@@ -235,8 +229,8 @@ static void pollEnergy() {
       pubEnergyWh(false, 0);
       return;
     }
-    if (fine < coarse || fine - coarse > 999) {
-      Serial.println("energy_wh fine mismatch, using 50770");
+    if (fine < coarse || fine - coarse > energy_seed::kSeedSpanWh) {
+      Serial.println("energy_wh fine mismatch, using coarse");
       pubEnergyWh(true, coarse);
       return;
     }
@@ -250,10 +244,14 @@ void modbusPowerBegin() {
   sched.reset();
 }
 
+static void publishLeaf(const leaf_contract::SimpleLeaf& leaf, int32_t raw) {
+  pubFloat(leaf.topic, leaf_contract::apply(leaf, raw), leaf.decimals);
+}
+
 static void readPublishPower() {
   int32_t pRaw = 0;
-  if (fc3ReadS32(50536, &pRaw)) {
-    pubFloat(kPowerTopic, static_cast<float>(pRaw) * 10.0f, 1);
+  if (fc3ReadS32(leaf_contract::kPower.reg, &pRaw)) {
+    publishLeaf(leaf_contract::kPower, pRaw);
   }
 }
 
@@ -288,20 +286,20 @@ void modbusPowerPoll() {
   delay(kInterReqMs);
 
   uint32_t u = 0;
-  if (fc3ReadU32(50520, &u)) {
-    pubFloat(kVoltageTopic, static_cast<float>(u) / 100.0f, 2);
+  if (fc3ReadU32(leaf_contract::kVoltage.reg, &u)) {
+    publishLeaf(leaf_contract::kVoltage, static_cast<int32_t>(u));
   }
   delay(kInterReqMs);
 
-  if (fc3ReadU32(50528, &u)) {
-    pubFloat(kCurrentTopic, static_cast<float>(u) / 1000.0f, 3);
+  if (fc3ReadU32(leaf_contract::kCurrent.reg, &u)) {
+    publishLeaf(leaf_contract::kCurrent, static_cast<int32_t>(u));
   } else {
     Serial.println("skip current_a");
   }
   delay(kInterReqMs);
 
-  if (fc3ReadU32(50526, &u)) {
-    pubFloat(kFrequencyTopic, static_cast<float>(u) / 100.0f, 2);
+  if (fc3ReadU32(leaf_contract::kFrequency.reg, &u)) {
+    publishLeaf(leaf_contract::kFrequency, static_cast<int32_t>(u));
   }
   delay(kInterReqMs);
 
