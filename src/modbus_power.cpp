@@ -74,6 +74,9 @@ static bool fc3ReadWords(uint16_t reg, uint8_t count, uint16_t* words) {
     while (Serial.available()) {
       Serial.read();
     }
+    // v1.38f (d): drain pending log text before DE/RE goes HIGH, so it never
+    // reaches the RS485 bus ahead of the FC3 frame.
+    Serial.flush();
     setTx(true);
     Serial.write(req, sizeof(req));
     Serial.flush();

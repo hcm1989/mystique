@@ -14,6 +14,36 @@
 static MQTTClient mqtt(256);
 static WiFiClient* net_ = nullptr;
 
+// v1.38f (a): command timeout for CONNACK/PUBACK/SUBACK/UNSUBACK/PINGRESP waits.
+// The arduino-mqtt 2.5.2 default is 1000 ms; 5000 ms leaves room for one lwIP
+// retransmit (initial RTO ~3 s). Local constant, not part of the contract.
+static const int kMqttCommandTimeoutMs = 5000;
+
+// v1.38f (d): serial-only session tracking for the drop log line.
+static bool sessionUp = false;
+static uint32_t sessionStartMs = 0;
+
+static void logMqttErr() {
+  Serial.print(" err=");
+  Serial.print(static_cast<int>(mqtt.lastError()));
+  Serial.print(" rc=");
+  Serial.print(static_cast<int>(mqtt.returnCode()));
+}
+
+// One line per session end: lastError, returnCode, session length, RSSI.
+static void logDropIfEnded() {
+  if (!sessionUp || mqtt.connected()) {
+    return;
+  }
+  sessionUp = false;
+  Serial.print("mqtt drop");
+  logMqttErr();
+  Serial.print(" up_s=");
+  Serial.print(static_cast<unsigned long>((millis() - sessionStartMs) / 1000));
+  Serial.print(" rssi=");
+  Serial.println(WiFi.RSSI());
+}
+
 // v0.84 reboot guard: once-per-boot subscribe to our own retained energy_wh.
 static energy_seed::SeedWindow seedWin;
 
@@ -47,8 +77,13 @@ static bool connectMqtt() {
   }
   const bool ok = mqtt.connect(kMqttClientId, MQTT_USER, MQTT_PASSWORD);
   if (!ok) {
+    Serial.print("mqtt connect failed");
+    logMqttErr();
+    Serial.println();
     return false;
   }
+  sessionUp = true;
+  sessionStartMs = millis();
   publishBirth();
   const bool wasDecided = seedWin.decided();
   if (!seedWin.onConnect(millis())) {
@@ -68,6 +103,7 @@ static bool connectMqtt() {
 void mqttStatusBegin(WiFiClient& net) {
   net_ = &net;
   mqtt.begin(MQTT_HOST, MQTT_PORT, net);
+  mqtt.setTimeout(kMqttCommandTimeoutMs);
   mqtt.onMessageAdvanced(onMqttMessage);
 }
 
@@ -75,6 +111,7 @@ bool mqttStatusEnsureConnected() {
   if (mqtt.connected()) {
     return true;
   }
+  logDropIfEnded();
   if (!WiFi.isConnected() || net_ == nullptr) {
     return false;
   }
