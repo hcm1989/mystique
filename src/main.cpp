@@ -9,9 +9,13 @@ static WiFiClient net;
 static uint32_t lastWifiAttemptMs = 0;
 static uint32_t lastMqttAttemptMs = 0;
 static bool mqttAnnounced = false;
+static const uint32_t kWifiBackstopMs = 30000;
 
 static void connectWifi() {
   WiFi.mode(WIFI_STA);
+  // v1.38f (b): no modem sleep, so DTIM wake latency and the 3 s modem-sleep
+  // TCP timer stay out of every ack round trip. Set before WiFi.begin().
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.println("wifi connecting");
@@ -23,10 +27,15 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println();
-  Serial.println("mystique v1.23 auth+status+power(2s)+V/I/F/energy reboot-guard");
+  Serial.println("mystique v1.38f reconnect(timeout5s,nosleep)+auth+status+power(2s)+V/I/F/energy reboot-guard");
   Serial.println("cite asteroid-m@4186dd2 @c205039 @08b1675");
+  // v1.38f (d): serial-only boot diagnostics (no MQTT change).
+  Serial.print("reset reason: ");
+  Serial.println(ESP.getResetReason());
 
   connectWifi();
+  Serial.print("wifi sleep mode: ");
+  Serial.println(static_cast<int>(WiFi.getSleepMode()));
   mqttStatusBegin(net);
   modbusPowerBegin();
 }
@@ -36,10 +45,13 @@ void loop() {
 
   if (!WiFi.isConnected()) {
     mqttAnnounced = false;
-    if (now - lastWifiAttemptMs > 5000) {
+    // v1.38f (c): SDK auto-reconnect does the work; no WiFi.disconnect()
+    // (it erased the station config and aborted associations). begin() only
+    // as a 30 s backstop. Runs only while WiFi is down, so a healthy MQTT
+    // session is never torn down here.
+    if (now - lastWifiAttemptMs > kWifiBackstopMs) {
       lastWifiAttemptMs = now;
       Serial.println("wifi retry");
-      WiFi.disconnect();
       WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
     }
     delay(50);
