@@ -26,3 +26,7 @@ Mystique ESP-01 + Countis E03. Not Sabretooth / Magneto / Apocalypse. Do not cal
 ## Ready-when
 
 Each MQTT leaf vs Countis LCD at the same moment; scale nits OK.
+
+## Enforcement
+
+Register, scale, and telemetry topic live in `include/leaf_contract.h`. `python3 scripts/check_leaf_contract.py` fails when this file, `README.md`, or `src/modbus_power.cpp` disagrees with that header. `pio test -e native` runs the LCD witnesses. Do not flash from that command.
